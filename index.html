@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Футбольный гений - Все лиги</title>
+    <style>
+        body { font-family: -apple-system, system-ui, sans-serif; background: #f0f2f5; margin: 0; color: #333; }
+        header { background: #1a3121; color: white; padding: 10px 0; position: sticky; top: 0; z-index: 100; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
+        .container { max-width: 900px; margin: 0 auto; padding: 0 15px; }
+        
+        /* Стили лиг (фильтр) */
+        .league-nav { display: flex; overflow-x: auto; gap: 10px; padding: 10px 0; scrollbar-width: none; }
+        .league-nav::-webkit-scrollbar { display: none; }
+        .league-btn { background: #2d4a36; color: #fff; padding: 6px 12px; border-radius: 4px; font-size: 12px; cursor: pointer; white-space: nowrap; border: none; transition: 0.2s; }
+        .league-btn:hover { background: #4ade80; color: #1a3121; }
+        .league-btn.active { background: #4ade80; color: #1a3121; font-weight: bold; }
+        .card { background: white; border-radius: 8px; padding: 12px; margin-bottom: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); display: flex; align-items: center; cursor: pointer; border: 1px solid #ddd; }
+        .card:hover { border-color: #4ade80; }
+        
+        .match-info { width: 80px; font-size: 11px; color: #666; text-align: center; border-right: 1px solid #eee; margin-right: 15px; }
+        .team { flex: 1; display: flex; align-items: center; font-weight: 600; font-size: 14px; }
+        .team.home { justify-content: flex-end; text-align: right; }
+        .team img { width: 22px; height: 22px; margin: 0 8px; object-fit: contain; }
+        .score { background: #f4f4f4; padding: 4px 12px; border-radius: 4px; font-weight: 800; font-size: 16px; margin: 0 10px; min-width: 35px; text-align: center; color: #1a3121; }
+        
+        .league-title { font-size: 13px; font-weight: bold; color: #1a3121; margin: 20px 0 10px 5px; text-transform: uppercase; display: flex; align-items: center; gap: 8px; }
+        .league-title::before { content: ''; width: 4px; height: 16px; background: #4ade80; display: inline-block; border-radius: 2px; }
+        .loader { border: 3px solid #f3f3f3; border-top: 3px solid #4ade80; border-radius: 50%; width: 30px; height: 30px; animation: spin 1s linear infinite; margin: 40px auto; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        
+        .status-live { color: #ff4d4d; font-weight: bold; animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+        
+        .error-msg { background: #fee2e2; color: #b91c1c; padding: 15px; border-radius: 8px; text-align: center; margin-top: 20px; font-size: 14px; border: 1px solid #f87171; }
+    </style>
+</head>
+<body>
+<header>
+    <div class="container">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
+            <div style="font-size: 18px; font-weight: 900; cursor: pointer;" onclick="location.reload()">Футбольный<span style="color: #4ade80;">гений</span></div>
+            <div style="font-size: 10px; opacity: 0.7;">API v4 Live</div>
+        </div>
+        <div class="league-nav" id="league-filters">
+            <button class="league-btn active" onclick="filterLeague('ALL')">Все матчи</button>
+            <!-- Кнопки лиг добавятся через JS -->
+        </div>
+    </div>
+</header>
+<div class="container" id="app">
+    <div class="loader"></div>
+</div>
+<script>
+    // 1. ВСТАВЬ СВОЙ КЛЮЧ СЮДА
+    const API_KEY = '	94647cd1e80d4e5b94f896c8ee181865'; 
+    const BASE_URL = 'https://api.football-data.org/v4';
+    // Список лиг, которые мы поддерживаем
+    const LEAGUES = [
+        { code: 'PL', name: 'АПЛ' },
+        { code: 'PD', name: 'Ла Лига' },
+        { code: 'BL1', name: 'Бундеслига' },
+        { code: 'SA', name: 'Серия А' },
+        { code: 'FL1', name: 'Лига 1' },
+        { code: 'CL', name: 'Лига Чемпионов' },
+        { code: 'WC', name: 'ЧМ' },
+        { code: 'EC', name: 'Евро' },
+        { code: 'BSA', name: 'Бразилия' },
+        { code: 'DED', name: 'Эредивизи' },
+        { code: 'PPL', name: 'Примейра' },
+        { code: 'ELC', name: 'Чемпионшип' }
+    ];
+    const app = document.getElementById('app');
+    const filterContainer = document.getElementById('league-filters');
+    // Инициализация кнопок фильтров
+    LEAGUES.forEach(l => {
+        const btn = document.createElement('button');
+        btn.className = 'league-btn';
+        btn.innerText = l.name;
+        btn.onclick = () => filterLeague(l.code, btn);
+        filterContainer.appendChild(btn);
+    });
+    async function request(path) {
+        try {
+            const response = await fetch(`${BASE_URL}${path}`, {
+                headers: { 'X-Auth-Token': API_KEY }
+            });
+            if (response.status === 429) throw new Error("Лимит запросов. Подождите 1 мин.");
+            if (!response.ok) throw new Error("Лига временно недоступна");
+            return await response.json();
+        } catch (e) {
+            console.error(e);
+            return null;
+        }
+    }
+    // Загрузка матчей (всех или по лиге)
+    async function loadMatches(leagueCode = 'ALL') {
+        app.innerHTML = '<div class="loader"></div>';
+        
+        // Если выбрана конкретная лига - грузим её, если ALL - грузим общий список
+        const endpoint = leagueCode === 'ALL' ? '/matches' : `/competitions/${leagueCode}/matches?status=SCHEDULED,LIVE,IN_PLAY,FINISHED`;
+        const data = await request(endpoint);
+        if (!data || !data.matches || data.matches.length === 0) {
+            app.innerHTML = '<div class="error-msg">На сегодня матчей в этой лиге не найдено или доступ ограничен.</div>';
+            return;
+        }
+        renderMatches(data.matches);
+    }
+    function renderMatches(matches) {
+        // Группировка по лигам для красивого вывода
+        const grouped = matches.reduce((acc, m) => {
+            const leagueName = m.competition.name;
+            if (!acc[leagueName]) acc[leagueName] = [];
+            acc[leagueName].push(m);
+            return acc;
+        }, {});
+        let html = '';
+        for (const league in grouped) {
+            html += `<div class="league-title">${league}</div>`;
+            grouped[league].forEach(m => {
+                const isLive = m.status === 'IN_PLAY' || m.status === 'LIVE';
+                const time = new Date(m.utcDate).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+                
+                html += `
+                    <div class="card" onclick="loadMatchDetails(${m.id})">
+                        <div class="match-info">
+                            <div style="margin-bottom: 4px;">${time}</div>
+                            <div class="${isLive ? 'status-live' : ''}">${isLive ? 'LIVE' : m.status}</div>
+                        </div>
+                        <div class="team home">
+                            ${m.homeTeam.shortName} <img src="${m.homeTeam.crest || ''}" onerror="this.src='https://via.placeholder.com/20'">
+                        </div>
+                        <div class="score">
+                            ${m.score.fullTime.home ?? 0}:${m.score.fullTime.away ?? 0}
+                        </div>
+                        <div class="team away">
+                            <img src="${m.awayTeam.crest || ''}" onerror="this.src='https://via.placeholder.com/20'"> ${m.awayTeam.shortName}
+                        </div>
+                    </div>
+                `;
+            });
+        }
+        app.innerHTML = html;
+    }
+    function filterLeague(code, btn) {
+        document.querySelectorAll('.league-btn').forEach(b => b.classList.remove('active'));
+        if (btn) btn.classList.add('active');
+        else document.querySelector('.league-btn').classList.add('active');
+        loadMatches(code);
+    }
+    // Детали матча (Превью)
+    async function loadMatchDetails(id) {
+        app.innerHTML = '<div class="loader"></div>';
+        const m = await request(`/matches/${id}`);
+        if (!m) return;
+        app.innerHTML = `
+            <button style="margin: 10px 0; border:none; background:none; color:#1a3121; font-weight:bold; cursor:pointer;" onclick="loadMatches()">← К списку</button>
+            <div style="background:white; border-radius:12px; overflow:hidden; box-shadow:0 4px 15px rgba(0,0,0,0.1);">
+                <div style="background:#1a3121; color:white; padding:30px 10px; text-align:center;">
+                    <div style="font-size:12px; opacity:0.7; margin-bottom:15px;">${m.competition.name}</div>
+                    <div style="display:flex; align-items:center; justify-content:space-around;">
+                        <div style="flex:1; cursor:pointer;" onclick="loadTeam(${m.homeTeam.id})">
+                            <img src="${m.homeTeam.crest}" style="width:60px; height:60px; object-contain;">
+                            <div style="margin-top:10px; font-weight:bold;">${m.homeTeam.name}</div>
+                        </div>
+                        <div style="font-size:48px; font-weight:900;">${m.score.fullTime.home ?? 0}:${m.score.fullTime.away ?? 0}</div>
+                        <div style="flex:1; cursor:pointer;" onclick="loadTeam(${m.awayTeam.id})">
+                            <img src="${m.awayTeam.crest}" style="width:60px; height:60px; object-contain;">
+                            <div style="margin-top:10px; font-weight:bold;">${m.awayTeam.name}</div>
+                        </div>
+                    </div>
+                </div>
+                <div style="padding:20px; font-size:14px; line-height:1.6; color:#555;">
+                    <b>Стадион:</b> ${m.venue || 'Неизвестно'}<br>
+                    <b>Судья:</b> ${m.referees[0]?.name || 'Не назначен'}<br>
+                    <b>Статус:</b> ${m.status}
+                </div>
+            </div>
+        `;
+    }
+    // Страница команды
+    async function loadTeam(id) {
+        app.innerHTML = '<div class="loader"></div>';
+        const team = await request(`/teams/${id}`);
+        if (!team) return;
+        app.innerHTML = `
+            <button style="margin: 10px 0; border:none; background:none; color:#1a3121; font-weight:bold; cursor:pointer;" onclick="loadMatches()">← Назад</button>
+            <div style="background:white; padding:20px; border-radius:12px; display:flex; align-items:center; gap:20px; box-shadow:0 2px 5px rgba(0,0,0,0.1);">
+                <img src="${team.crest}" style="width:60px;">
+                <div>
+                    <h2 style="margin:0;">${team.name}</h2>
+                    <p style="margin:0; color:#888;">${team.venue} | ${team.area.name}</p>
+                </div>
+            </div>
+            <h4 style="margin:20px 0 10px;">Состав команды</h4>
+            <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap:10px;">
+                ${team.squad.map(p => `
+                    <div style="background:white; padding:12px; border-radius:8px; border-left:4px solid #4ade80; display:flex; justify-content:space-between; font-size:13px;">
+                        <span style="font-weight:bold;">${p.name}</span>
+                        <span style="color:#999; font-size:11px;">${p.position || 'Staff'}</span>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+    }
+    // Запуск
+    if (API_KEY.includes('ВАШ')) {
+        app.innerHTML = '<div class="error-msg">Ошибка: Вставьте API_KEY в коде!</div>';
+    } else {
+        loadMatches();
+    }
+</script>
+</body>
+</html>
